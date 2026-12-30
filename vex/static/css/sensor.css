@@ -2,11 +2,11 @@
   --red: var(--risk-high, #d7261e);
   --amber: var(--risk-medium, #b45309);
   --text-faint: color-mix(in srgb, var(--text-body) 64%, var(--surface));
-  --brand: transparent;   /* no glow around the panel, which components.js draws from it */
   color: var(--text-body);
 
-  > :not(.sensor-toast) { border-left: 1px solid var(--text-body); }   /* the panel's edge */
-  ul { margin: 0; padding: 0; list-style: none; }
+  > * { border-left: 1px solid var(--text-body); }
+  :is(h2, h3, p, ul) { margin: 0; }
+  ul { padding: 0; list-style: none; }
   button {
     border: none; background: none;
     font: inherit; color: inherit;
@@ -23,8 +23,17 @@
     border-bottom: 1px solid var(--line);
     white-space: nowrap;
 
-    h2 { margin: 0; font-size: 14px; font-weight: 400; }
-    p { min-width: 0; margin: 0; overflow: hidden; text-overflow: ellipsis; font-size: 12px; color: var(--text-faint); }
+    h2 { font-size: 14px; font-weight: 400; }
+    p { min-width: 0; overflow: hidden; text-overflow: ellipsis; font-size: 12px; color: var(--text-faint); }
+    input {
+      flex: 0 0 200px; min-width: 0;
+      height: 32px; margin-left: auto; padding: 0 12px; box-sizing: border-box;
+      border: 1px solid var(--line); outline: none; background: var(--surface);
+      font: inherit; font-size: 12.5px; color: var(--text-body);
+
+      &::placeholder { color: var(--text-faint); }
+      &:focus { border-color: var(--text-body); }
+    }
   }
 
   /* ── List ── */
@@ -36,7 +45,7 @@
 
     h3 {
       display: flex; justify-content: space-between;
-      margin: 0; padding: 24px 20px 10px;
+      padding: 24px 20px 10px;
       border-bottom: 1px solid var(--line);
       font-size: 12px; font-weight: 400;
       color: var(--text-faint);
@@ -44,7 +53,6 @@
   }
 
   .sensor-row, .sensor-toggle {
-    position: relative;
     display: flex; align-items: center; gap: 14px;
     width: 100%; min-height: 42px; padding: 0 20px; box-sizing: border-box;
     border-bottom: 1px solid var(--line);
@@ -56,7 +64,6 @@
   }
   .sensor-toggle { padding-left: 54px; font-size: 13px; &:hover { color: var(--text-body); } }
 
-  /* The row whose controls are open below, on the same fill as the bar */
   .sensor-row[aria-pressed="true"] { background: var(--surface-alt); }
 
   .sensor-name {
@@ -87,7 +94,6 @@
 
   /* ── Bar ── */
 
-  /* Raised over the list: its own fill, and a shadow cast up onto the rows */
   .sensor-bar {
     position: relative; z-index: 1;
     flex-shrink: 0;
@@ -122,7 +128,6 @@
 
       &.is-icon { display: grid; place-items: center; width: 32px; padding: 0; border: none; background: none; color: var(--text-faint); }
       &.is-icon:hover { color: var(--text-body); }
-      &.is-icon.is-on { color: var(--amber); }
       .material-symbols-outlined { font-size: 18px; }
     }
 
@@ -144,27 +149,10 @@
     margin-left: 6px;
     line-height: 1.5;
 
-    :is(h3, p) { margin: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    :is(h3, p) { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
     h3 { font-size: 13.5px; font-weight: 400; color: var(--text-body); }
   }
   .sensor-error { margin: 10px 0 0; color: var(--red); }
-
-  /* Centered on the sidebar, which covers the right half */
-  .sensor-toast {
-    position: fixed; top: 66px; right: 25%; z-index: 30;
-    translate: 50%;
-    visibility: hidden;
-    padding: 9px 16px;
-    background: var(--text-body);
-    font-size: 12.5px; white-space: nowrap;
-    color: var(--surface);
-
-    &.is-shown { visibility: visible; }
-  }
-
-  @media (max-width: 1024px) {
-    .sensor-toast { right: 50%; }   /* the sidebar is full width */
-  }
 
   @media (max-width: 760px) {
     .sensor-info:not(:last-child) { display: none; }

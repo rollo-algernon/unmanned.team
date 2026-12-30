@@ -22,7 +22,7 @@
       <link rel="stylesheet" href="static/css/signal.css?v=${v}">
     `);
   </script>
-  <title>Cyber Emergency Response</title>
+  <title>Emergency Response Team</title>
 </head>
 <body>
 
@@ -111,7 +111,7 @@
 
   <site-rollup id="audit-screen">
     <header class="audit-head">
-      <h2>Real-time events</h2>
+      <h2>Real-time telemetry</h2>
       <p>Every event collected from your sensors.</p>
       <span class="audit-status" id="audit-status"></span>
     </header>
@@ -156,16 +156,16 @@
 
       <div class="commands" id="commands" role="group" aria-label="Signal actions">
         <button type="button" class="command" data-status="R1">Investigate</button>
+        <button type="button" class="command" data-status="CH">Resolve</button>
         <button type="button" class="command" data-status="R2">Patch</button>
-        <button type="button" class="command" data-status="CH">Complete</button>
-        <button type="button" class="command" data-status="OB">Reopen</button>
         <details class="signal-more" id="commands-more">
           <summary class="command">More</summary>
           <div class="more-menu">
-            <button type="button" class="command is-redirect" data-status="R1">Investigate</button>
-            <button type="button" class="command is-redirect" data-status="R2">Patch</button>
-            <button type="button" class="command is-redirect" data-status="CH">Complete</button>
             <button type="button" class="command" data-status="CR">Accept risk</button>
+            <button type="button" class="command" data-status="R1">Investigate</button>
+            <button type="button" class="command" data-status="R2">Patch</button>
+            <button type="button" class="command" data-status="CH">Resolve</button>
+            <button type="button" class="command" data-status="OB">Reopen</button>
             <button type="button" class="command is-danger" data-delete="true">Delete</button>
           </div>
         </details>
@@ -177,13 +177,11 @@
     <header class="sensor-banner">
       <h2>Sensors</h2>
       <p>Processes that collect security telemetry.</p>
+      <input type="search" id="sensor-search" placeholder="Search" aria-label="Search sensors and identities" spellcheck="false" autocomplete="off">
     </header>
     <div class="sensor-list" id="sensor-list"></div>
     <footer class="sensor-bar" id="sensor-bar" hidden></footer>
-    <div class="sensor-toast" id="sensor-toast" role="status"></div>
   </site-sidebar>
-
-  <div id="toasts" role="status"></div>
 
   <script src="https://cdn.unmanned.team/js/components.js"></script>
   <script src="https://cdn.unmanned.team/js/cognito.js"></script>

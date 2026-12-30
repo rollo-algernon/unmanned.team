@@ -217,6 +217,8 @@
   .row-working {
     color: var(--brand);
 
+    &.is-autoclose { color: var(--text-faint); }
+
     &::before {
       content: '';
       display: inline-block;

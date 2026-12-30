@@ -1,7 +1,9 @@
-/* The sensors sidebar: connections, and the identities they found. Picking a row opens a bar of its controls. */
+// Connections, and the identities they found. Picking a row opens a bar of its controls
 class SensorSidebar {
     static POLL = 60000;
     static LIVE = 15 * 60000;   // a sensor quiet for longer turns yellow
+    static ONLINE = 5 * 60000;
+    static SNAPSHOT = { id: 54895247018430, name: 'Snapshot forensic data' };
 
     static APPS = {
         aws: 'AWS',
@@ -35,7 +37,7 @@ class SensorSidebar {
         this.sidebar = document.getElementById('sensor-sidebar');
         this.list = document.getElementById('sensor-list');
         this.bar = document.getElementById('sensor-bar');
-        this.toast = document.getElementById('sensor-toast');
+        this.search = document.getElementById('sensor-search');
 
         this.run = 0;   // bumped on reset, so late replies for the last account are dropped
         this.listen();
@@ -54,8 +56,10 @@ class SensorSidebar {
         this.loaded = false;
         this.apps = [];
         this.people = [];
-        this.invited = new Set();   // keys of people
-        this.expanded = false;      // whether the connections left to connect are showing
+        this.invited = new Set();
+        this.expanded = false;
+        this.filter = null;   // the pick of the connection the identities are narrowed to
+        this.search.value = '';
         this.list.scrollTop = 0;
         this.pick(null);
     }
@@ -87,20 +91,34 @@ class SensorSidebar {
     parse(sources) {
         const { APPS } = SensorSidebar;
         const apps = sources
-            .map(source => {
-                const [, , vendor, id] = source.split('/');
-                return { source, vendor, id };
-            })
-            .filter(({ id }) => id !== '0' && id !== '1');
+            .map(source => source.split('/').slice(2))
+            .filter(([, id]) => id !== '0' && id !== '1');
 
         return apps
-            .map(({ source, vendor, id }) => ({
+            .map(([vendor, id]) => ({
                 key: `${vendor}/${id}`,
                 vendor,
-                name: (APPS[vendor] ?? vendor) + (apps.filter(a => a.vendor === vendor).length > 1 ? ` · ${id}` : ''),
-                found: this.people.filter(p => p.assets.some(a => a.source && `${source}/`.includes(`/${a.source.replace(/^\/|\/$/g, '')}/`))).length,
+                name: (APPS[vendor] ?? vendor) + (apps.filter(([other]) => other === vendor).length > 1 ? ` · ${id}` : ''),
+                found: this.foundBy(vendor).length,
             }))
             .sort((a, b) => a.name.localeCompare(b.name));
+    }
+
+    foundBy(vendor) {
+        return this.people.filter(p => p.assets.some(a => a.metadata?.[vendor] != null));
+    }
+
+    filterApp() {
+        return this.apps.find(a => `app:${a.key}` === this.filter);
+    }
+
+    matches(...texts) {
+        const query = this.search.value.trim().toLowerCase();
+        return texts.some(text => text.toLowerCase().includes(query));
+    }
+
+    sensorName(key) {
+        return key.split(':').pop();
     }
 
     lastSeen(asset) {
@@ -112,8 +130,8 @@ class SensorSidebar {
     }
 
     // Most recently seen first, then those without a sensor by name
-    ranked() {
-        return this.people.toSorted((a, b) =>
+    ranked(people) {
+        return people.toSorted((a, b) =>
             !!b.sensors.length - !!a.sensors.length
             || this.latest(b.sensors) - this.latest(a.sensors)
             || a.name.localeCompare(b.name));
@@ -143,19 +161,24 @@ class SensorSidebar {
         return { kind, item };
     }
 
+    // The filter follows the picked connection, and outlasts opening and closing the people in it
     pick(pick) {
+        if (pick?.startsWith('app:')) this.filter = pick;
+        else if (!(pick ?? this.picked)?.startsWith('person:')) this.filter = null;
+
         this.picked = pick;
         this.draft = '';
         this.error = '';
         this.renderList();
         this.renderBar();
-        this.list.querySelector('[aria-pressed="true"]')?.scrollIntoView({ block: 'nearest' });
+        if (pick) this.list.querySelector(`[data-pick="${CSS.escape(pick)}"]`)?.scrollIntoView({ block: 'nearest' });
         this.bar.querySelector('textarea')?.focus();
     }
 
     // After new data. Leaves an open credentials form alone, since someone may be typing in it
     update() {
         if (!this.resolve().item) this.picked = null;
+        if (!this.filterApp()) this.filter = null;
         this.renderList();
         if (!this.picked?.startsWith('new:')) this.renderBar();
     }
@@ -165,31 +188,44 @@ class SensorSidebar {
     renderList() {
         if (!this.loaded) return this.list.innerHTML = '';
 
-        const { APPS } = SensorSidebar;
-        const taken = new Set(this.apps.map(a => a.vendor));
-        const available = Object.keys(APPS).filter(vendor => !taken.has(vendor)).sort((a, b) => APPS[a].localeCompare(APPS[b]));
+        const searching = !!this.search.value.trim();
+        const app = this.filterApp();
+        const apps = this.apps.filter(a => a === app || this.matches(a.name));
+        const connections = apps.map(a => this.row(`app:${a.key}`, this.logo(a.vendor), a.name, [this.plural(a.found, 'identity', 'identities')]));
+        if (this.apps.length && !searching) connections.push(this.toggle());
+        if (this.expanded || !this.apps.length) connections.push(...this.available());
 
-        const connections = [
-            ...this.apps.map(a => this.row(`app:${a.key}`, this.logo(a.vendor), a.name, { info: a.found ? [this.plural(a.found, 'identity', 'identities')] : [] })),
-            this.apps.length ? `<button type="button" class="sensor-toggle" data-act="expand" aria-expanded="${this.expanded}">${this.expanded ? 'Hide' : 'Add'}</button>` : '',
-            ...(this.expanded || !this.apps.length ? [
-                this.row('email:', SensorSidebar.EMAIL_LOGO, 'Email'),
-                ...available.map(vendor => this.row(`new:${vendor}`, this.logo(vendor), APPS[vendor])),
-            ] : []),
-        ];
-        this.list.innerHTML = this.section('Connections', this.apps.length, connections)
-            + this.section(`Identities (${this.people.length.toLocaleString()})`, this.people.flatMap(p => p.sensors).length, this.ranked().map(p => this.personRow(p)));
+        const people = (app ? this.foundBy(app.vendor) : this.people)
+            .filter(p => this.matches(p.name, ...p.sensors.map(a => this.sensorName(a.key))));
+        const title = app ? `Identities in ${Workspace.esc(app.name)}` : 'Identities';
+        this.list.innerHTML = this.section('Connections', apps.length, connections)
+            + this.section(`${title} (${people.length.toLocaleString()})`, people.flatMap(p => p.sensors).length, this.ranked(people).map(p => this.personRow(p)), this.filter || searching);
     }
 
-    // The sensors of both sections add up to the count in the header
-    section(title, sensors, rows) {
-        return rows.length ? `<section><h3>${title}<span>${this.plural(sensors, 'sensor')}</span></h3>${rows.join('')}</section>` : '';
+    toggle() {
+        return `<button type="button" class="sensor-toggle" data-act="expand" aria-expanded="${this.expanded}">${this.expanded ? 'Hide' : 'Add'}</button>`;
     }
 
-    row(pick, mark, name, { info = [], locked = false } = {}) {
+    available() {
+        const { APPS, EMAIL_LOGO } = SensorSidebar;
+        const email = this.matches('Email') ? [this.row('email:', EMAIL_LOGO, 'Email')] : [];
+        const vendors = Object.keys(APPS)
+            .filter(vendor => !this.apps.some(a => a.vendor === vendor) && this.matches(APPS[vendor]))
+            .sort((a, b) => APPS[a].localeCompare(APPS[b]));
+        return [...email, ...vendors.map(vendor => this.row(`new:${vendor}`, this.logo(vendor), APPS[vendor]))];
+    }
+
+    // Unfiltered, the sensors of both sections add up to the count in the header.
+    // A filter or search that matches nobody keeps its heading, so the list doesn't just vanish
+    section(title, sensors, rows, keep = false) {
+        if (!rows.length && !keep) return '';
+        return `<section><h3>${title}<span>${this.plural(sensors, 'sensor')}</span></h3>${rows.join('')}</section>`;
+    }
+
+    row(pick, mark, name, info = [], locked = false) {
         const esc = Workspace.esc;
         return `
-            <button type="button" class="sensor-row" data-pick="${esc(pick)}" aria-pressed="${pick === this.picked}">
+            <button type="button" class="sensor-row" data-pick="${esc(pick)}" aria-pressed="${pick === this.picked || pick === this.filter}">
                 <span class="sensor-mark">${mark}</span>
                 <span class="sensor-name" title="${esc(name)}">
                     ${esc(name)}${locked ? '<span class="material-symbols-outlined" role="img" aria-label="Locked" title="Locked">lock</span>' : ''}
@@ -200,10 +236,9 @@ class SensorSidebar {
 
     personRow({ key, name, sensors, locked }) {
         const seen = this.latest(sensors);
-        return this.row(`person:${key}`, this.dot(seen), name, {
-            locked,
-            info: sensors.length ? [this.plural(sensors.length, 'sensor'), this.ago(seen), this.secure(sensors)] : this.invited.has(key) ? ['Invited'] : [],
-        });
+        const info = sensors.length ? [this.plural(sensors.length, 'sensor'), this.seen(seen), this.secure(sensors)]
+            : this.invited.has(key) ? ['Invited'] : [];
+        return this.row(`person:${key}`, this.dot(seen), name, info, locked);
     }
 
     // ── bar ────────────────────────────────────────────────────────
@@ -229,23 +264,26 @@ class SensorSidebar {
 
     personBar({ name, sensors, locked, key }) {
         const note = sensors.length ? this.plural(sensors.length, 'sensor') : this.invited.has(key) ? 'Invited' : 'No sensor';
+        const newest = sensors.toSorted((a, b) => this.lastSeen(b) - this.lastSeen(a));
         return `
             ${this.head(this.dot(this.latest(sensors)), name, locked ? `${note}, locked` : note, `
-                ${locked ? this.icon('lock', 'lock', 'Unlock', 'is-on') : this.icon('lock', 'lock_open', 'Lock')}
-                <button type="button" class="is-primary" data-act="invite">Invite</button>`)}
-            ${sensors.length ? `<ul>${sensors.toSorted((a, b) => this.lastSeen(b) - this.lastSeen(a)).map(asset => this.device(asset)).join('')}</ul>` : ''}`;
+                <button type="button" data-act="lock">${locked ? 'Unlock account' : 'Lock account'}</button>
+                <button type="button" class="is-primary" data-act="invite">Add sensor</button>`)}
+            ${newest.length ? `<ul>${newest.map(asset => this.sensorRow(asset)).join('')}</ul>` : ''}`;
     }
 
-    device(asset) {
-        const { key, source } = asset;
-        const vendor = source?.split('/').find(part => part in SensorSidebar.APPS) ?? source;   // a name, or a path holding one
+    sensorRow(asset) {
+        const { key } = asset;
+        const seen = this.lastSeen(asset);
         return `
             <li>
-                <span class="sensor-mark">${this.logo(vendor)}</span>
-                <span class="sensor-name">${Workspace.esc(key.split(':').pop())}</span>
-                <span>${[`Seen ${this.ago(this.lastSeen(asset))}`, this.secure([asset])].filter(Boolean).join(' · ')}</span>
-                ${this.icon('download', 'download', 'Download results', '', key)}
-                ${this.icon('delete', 'delete', 'Delete', '', key)}
+                <span class="sensor-mark">${this.dot(seen)}</span>
+                <span class="sensor-name">${Workspace.esc(this.sensorName(key))}</span>
+                <span>${[this.seen(seen, 'Seen '), this.secure([asset])].filter(Boolean).join(' · ')}</span>
+                ${this.icon('upload', 'upload', 'Run a file', key)}
+                ${this.icon('download', 'download', 'Download logs', key)}
+                ${this.icon('snapshot', 'photo_camera', SensorSidebar.SNAPSHOT.name, key)}
+                ${this.icon('delete', 'delete', 'Delete', key)}
             </li>`;
     }
 
@@ -268,9 +306,9 @@ class SensorSidebar {
             <button type="button" class="is-primary is-wide" data-act="connect" ${disabled}>${this.busy ? 'Connecting…' : 'Connect'}</button>`;
     }
 
-    icon(act, icon, label, cls = '', key = '') {
+    icon(act, icon, label, key = '') {
         return `
-            <button type="button" class="is-icon ${cls}" data-act="${act}" data-key="${Workspace.esc(key)}" aria-label="${label}" title="${label}">
+            <button type="button" class="is-icon" data-act="${act}" data-key="${Workspace.esc(key)}" aria-label="${label}" title="${label}">
                 <span class="material-symbols-outlined" aria-hidden="true">${icon}</span>
             </button>`;
     }
@@ -283,9 +321,12 @@ class SensorSidebar {
         return `<img src="${Workspace.esc(Workspace.avatar(vendor))}" alt="" onerror="Workspace.agent(this)">`;
     }
 
+    seen(time, prefix = '') {
+        return Date.now() - time <= SensorSidebar.ONLINE ? 'Online' : prefix + this.ago(time);
+    }
+
     ago(time) {
         const minutes = Math.round((Date.now() - time) / 60000);
-        if (minutes < 1) return 'just now';
         if (minutes < 60) return `${minutes}m ago`;
         if (minutes < 1440) return `${Math.round(minutes / 60)}h ago`;
         return `${Math.round(minutes / 1440)}d ago`;
@@ -293,12 +334,11 @@ class SensorSidebar {
 
     // ── actions ────────────────────────────────────────────────────
 
-    async invite({ key, name, assets }) {
-        const ok = await this.work(async () => {
+    invite({ key, assets }) {
+        return this.work(async () => {
             await this.api.inventory.invite(assets.find(a => !a.metadata?.runtime) ?? assets[0]);
             this.invited.add(key);
         });
-        if (ok) this.notify(`${name} invited`);
     }
 
     lock({ assets, locked }) {
@@ -308,7 +348,7 @@ class SensorSidebar {
         });
     }
 
-    async connect({ vendor, name }) {
+    async connect({ vendor }) {
         const { run } = this;
         const value = this.draft.trim();
         const before = this.apps.map(a => a.key);
@@ -331,36 +371,31 @@ class SensorSidebar {
         const added = this.apps.find(a => !before.includes(a.key));
         this.expanded = false;
         this.pick(added ? `app:${added.key}` : null);
-        this.notify(`${name} connected`);
         document.dispatchEvent(new CustomEvent('page:reload'));
     }
 
-    disconnect({ key, name }) {
-        return this.remove(`${name} disconnected`, () => this.api.connection.disconnect(key));
+    disconnect({ key }) {
+        return this.remove(() => this.api.connection.disconnect(key));
     }
 
     delete(key) {
-        return this.remove('Sensor deleted', () => this.api.inventory.delete(key));
+        return this.remove(() => this.api.inventory.delete(key));
     }
 
-    async remove(message, task) {
+    async remove(task) {
         const ok = await this.work(async () => {
             await task();
             await this.load();
         });
-        if (!ok) return;
-        this.notify(message);
-        document.dispatchEvent(new CustomEvent('page:reload'));
+        if (ok) document.dispatchEvent(new CustomEvent('page:reload'));
     }
 
-    // Everything a sensor has reported, newest first
     async download(key) {
         let actions;
         const ok = await this.work(async () => {
             actions = await this.api.inventory.get(key);
         });
-        if (!ok) return;
-        if (!actions?.length) return this.notify('No results yet');
+        if (!ok || !actions?.length) return;
 
         const text = actions
             .toSorted((a, b) => Workspace.time(b.created) - Workspace.time(a.created))
@@ -368,14 +403,42 @@ class SensorSidebar {
             .join('\n\n');
         const link = document.createElement('a');
         link.href = URL.createObjectURL(new Blob([text], { type: 'text/plain' }));
-        link.download = `${key.split(':').pop()}.txt`;
+        link.download = `${this.sensorName(key)}.txt`;
         link.click();
         setTimeout(() => URL.revokeObjectURL(link.href), 1000);
     }
 
-    async copy({ address }) {
-        await navigator.clipboard.writeText(address);
-        this.notify('Address copied');
+    upload(key) {
+        const input = document.createElement('input');
+        input.type = 'file';
+        input.addEventListener('change', () => this.submit(key, input.files[0]));
+        input.click();
+    }
+
+    snapshot(key) {
+        return this.work(() => this.api.inventory.run(key, SensorSidebar.SNAPSHOT));
+    }
+
+    // Uploads the file as an action named by its hash, then queues it
+    submit(key, file) {
+        const [, name, ext = ''] = /^(.+?)(\.[^.]*)?$/s.exec(file.name);
+        return this.work(async () => {
+            const id = await this.hashId(file);
+            this.api.file.root = 'actions';
+            await this.api.file.add(new File([file], `${id}${ext}`, { type: file.type }));
+            await this.api.inventory.run(key, { id, name });
+        });
+    }
+
+    // SHA-256 reduced to 13 digits, which a Number holds exactly
+    async hashId(file) {
+        const digest = await crypto.subtle.digest('SHA-256', await file.arrayBuffer());
+        const hash = new Uint8Array(digest).reduce((n, byte) => (n << 8n) | BigInt(byte), 0n);
+        return Number(hash % 10n ** 13n);
+    }
+
+    copy({ address }) {
+        return navigator.clipboard.writeText(address);
     }
 
     // Runs a task behind the spinner, then redraws. Resolves to whether it worked
@@ -391,16 +454,8 @@ class SensorSidebar {
             }
         });
         if (run !== this.run) return false;
-        if (!ok) this.notify('Failed. Try again.');
         this.update();
         return ok;
-    }
-
-    notify(message) {
-        this.toast.textContent = message;
-        this.toast.classList.add('is-shown');
-        clearTimeout(this.toastTimer);
-        this.toastTimer = setTimeout(() => this.toast.classList.remove('is-shown'), 3000);
     }
 
     // ── events ─────────────────────────────────────────────────────
@@ -409,7 +464,9 @@ class SensorSidebar {
         const acts = {
             invite: person => this.invite(person),
             lock: person => this.lock(person),
+            upload: (person, key) => this.upload(key),
             download: (person, key) => this.download(key),
+            snapshot: (person, key) => this.snapshot(key),
             delete: (person, key) => this.delete(key),
             disconnect: app => this.disconnect(app),
             connect: app => this.connect(app),
@@ -427,10 +484,13 @@ class SensorSidebar {
             if (act) return acts[act](this.resolve().item, key);
             if (!pick) return;
 
-            this.pick(pick === this.picked ? null : pick);
-            if (document.activeElement === document.body) this.list.querySelector(`[data-pick="${CSS.escape(pick)}"]`).focus();
+            const on = pick === this.picked || pick === this.filter;
+            if (pick === this.filter) this.filter = null;
+            this.pick(on ? null : pick);
+            if (document.activeElement === document.body) this.list.querySelector(`[data-pick="${CSS.escape(pick)}"]`)?.focus();
         });
 
+        this.search.addEventListener('input', () => this.renderList());
         this.bar.addEventListener('input', ({ target }) => this.draft = target.value);
         this.bar.addEventListener('keydown', (e) => {
             if (e.key !== 'Enter' || !e.target.matches('textarea')) return;
